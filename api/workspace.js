@@ -1,5 +1,6 @@
 import { timingSafeEqual } from "node:crypto";
 import { roles } from "../lib/core.js";
+import { etsyReady, etsyConnection, activeEtsy, etsyHeaders, startEtsy } from "../lib/etsy-oauth.js";
 const env=process.env;
 const configured=(...keys)=>keys.every(k=>Boolean(env[k]));
 const safeEqual=(a,b)=>{const x=Buffer.from(a||""),y=Buffer.from(b||"");return x.length===y.length&&timingSafeEqual(x,y)};
@@ -18,8 +19,9 @@ async function sb(method, data) {
 }
 const money=m=>m&&typeof m.amount==="number"&&m.divisor?{value:m.amount/m.divisor,currency:m.currency_code}:null;
 async function etsy(){
- const root="https://api.etsy.com/v3/application/shops/"+encodeURIComponent(env.ETSY_SHOP_ID);
- const headers={"x-api-key":env.ETSY_KEYSTRING+":"+env.ETSY_SHARED_SECRET,Authorization:"Bearer "+env.ETSY_ACCESS_TOKEN};
+ const token=await activeEtsy();
+ const root="https://api.etsy.com/v3/application/shops/"+encodeURIComponent(token.shopId);
+ const headers=etsyHeaders(token.access);
  const [list,orders]=await Promise.allSettled([json(root+"/listings?state=active&limit=100",{headers}),json(root+"/receipts?limit=100&min_created="+Math.floor((Date.now()-30*86400000)/1000),{headers})]);
  return {listings:list.status==="fulfilled"?{total:list.value.count,items:(list.value.results||[]).map(x=>({id:x.listing_id,title:x.title,price:money(x.price),quantity:x.quantity,url:x.url}))}:{error:list.reason.message},orders:orders.status==="fulfilled"?{total:orders.value.count,items:(orders.value.results||[]).map(x=>({id:x.receipt_id,paid:x.is_paid,shipped:x.is_shipped,total:money(x.grandtotal),date:x.create_timestamp?new Date(x.create_timestamp*1000).toISOString():null}))}:{error:orders.reason.message},period:"Pedidos criados nos últimos 30 dias; primeira página (até 100 por tipo)."};
 }
@@ -39,11 +41,12 @@ export default async function handler(req,res) {
  res.setHeader("Cache-Control","no-store");
  if(!env.DASHBOARD_PASSWORD||env.DASHBOARD_PASSWORD.length<20)return res.status(503).json({error:"Configure DASHBOARD_PASSWORD com pelo menos 20 caracteres."});
  if(!safeEqual(req.headers.authorization,"Bearer "+env.DASHBOARD_PASSWORD))return res.status(401).json({error:"Acesso não autorizado."});
- const status={etsy:configured("ETSY_KEYSTRING","ETSY_SHARED_SECRET","ETSY_SHOP_ID","ETSY_ACCESS_TOKEN"),ebay:configured("EBAY_ACCESS_TOKEN")||configured("EBAY_CLIENT_ID","EBAY_CLIENT_SECRET","EBAY_REFRESH_TOKEN"),supabase:configured("SUPABASE_URL","SUPABASE_SERVICE_ROLE_KEY"),ai:configured("OPENAI_API_KEY","OPENAI_MODEL")};
+ const status={etsy:false,etsyReady:etsyReady(),ebay:configured("EBAY_ACCESS_TOKEN")||configured("EBAY_CLIENT_ID","EBAY_CLIENT_SECRET","EBAY_REFRESH_TOKEN"),supabase:configured("SUPABASE_URL","SUPABASE_SERVICE_ROLE_KEY"),ai:configured("OPENAI_API_KEY","OPENAI_MODEL")};
  const action=req.query.action;
  try {
- if(req.method==="GET"&&action==="status")return res.json(status);
- if(req.method==="GET"&&action==="etsy"&&status.etsy)return res.json(await etsy());
+ if(req.method==="POST"&&action==="etsy-start")return await startEtsy(req,res);
+ if(req.method==="GET"&&action==="status"){ if(status.etsyReady){try{status.etsy=Boolean(await etsyConnection())}catch{status.etsyReady=false}} return res.json(status); }
+ if(req.method==="GET"&&action==="etsy"&&status.etsyReady)return res.json(await etsy());
  if(req.method==="GET"&&action==="ebay"&&status.ebay)return res.json(await ebay());
  if(action==="storage"&&status.supabase){
  if(req.method==="GET")return res.json(await sb("GET"));
