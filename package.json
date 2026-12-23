@@ -1,0 +1,13 @@
+{
+  "name": "forgelayer3d-command-center",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "engines": {
+    "node": "22.x"
+  },
+  "scripts": {
+    "test": "node --test",
+    "dev": "vercel dev"
+  }
+}
